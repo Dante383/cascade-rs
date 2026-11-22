@@ -557,6 +557,35 @@ fn dtc(o: &Opts) -> Result<(), String> {
     Ok(())
 }
 
+/// OBD-II readiness: which emission monitors have run since codes were
+/// cleared, and the check-engine lamp (`01 01`, engine over K-line).
+fn readiness(o: &Opts) -> Result<(), String> {
+    if o.system != System::Engine || o.can.is_some() {
+        return Err("readiness reads the engine ECU over K-line".into());
+    }
+    let mut c = connect(o)?;
+    let r = c
+        .request(&[0x01, 0x01])
+        .map_err(|e| format!("01 01: {e}"))?;
+    let _ = c.stop();
+    let d = cascade_diag::readiness::decode(&r)
+        .ok_or_else(|| format!("01 01: unexpected {}", hex(&r)))?;
+    println!(
+        "check-engine lamp: {}   emission codes: {}",
+        if d.mil { "ON" } else { "off" },
+        d.dtc_count
+    );
+    for m in d.monitors.iter().filter(|m| m.supported) {
+        println!(
+            "  {:26} {}",
+            m.name,
+            if m.complete { "complete" } else { "INCOMPLETE" }
+        );
+    }
+    println!("raw: {}", hex(&r));
+    Ok(())
+}
+
 /// ECU identification as the Hi-Scan asks for it.
 fn ident(o: &Opts) -> Result<(), String> {
     if o.can.is_some() {
@@ -968,6 +997,7 @@ fn main() -> ExitCode {
         Cmd::Clear(o) => check(o, false).and_then(|o| clear(&o)),
         Cmd::Ident(o) => check(o, false).and_then(|o| ident(&o)),
         Cmd::Crash(o) => check(o, false).and_then(|o| crash(&o)),
+        Cmd::Readiness(o) => check(o, false).and_then(|o| readiness(&o)),
         Cmd::Elm(o) => check(o, false).and_then(|o| elm(&o)),
         Cmd::CanEcu(o) => check(o, true).and_then(|o| can_ecu(&o)),
         Cmd::J2534List => j2534_list(),

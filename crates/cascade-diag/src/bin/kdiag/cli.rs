@@ -56,6 +56,9 @@ pub enum Cmd {
     /// ECU identification as the Hi-Scan asks for it
     #[command(args_override_self = true)]
     Ident(Opts),
+    /// OBD-II readiness monitors and the check-engine lamp (mode 01 PID 01)
+    #[command(args_override_self = true)]
+    Readiness(Opts),
     /// SRS crash records, printed raw (--system srs)
     #[command(args_override_self = true)]
     Crash(Opts),
@@ -237,9 +240,12 @@ mod tests {
     fn opts(args: &[&str]) -> Result<Opts, String> {
         let cli = Cli::try_parse_from(["kdiag"].iter().chain(args)).map_err(|e| e.to_string())?;
         match cli.cmd {
-            Cmd::Dtc(o) | Cmd::Log(o) | Cmd::Clear(o) | Cmd::Ident(o) | Cmd::Crash(o) => {
-                check(o, false)
-            }
+            Cmd::Dtc(o)
+            | Cmd::Log(o)
+            | Cmd::Clear(o)
+            | Cmd::Ident(o)
+            | Cmd::Readiness(o)
+            | Cmd::Crash(o) => check(o, false),
             Cmd::Elm(o) => check(o, false),
             Cmd::CanEcu(o) => check(o, true),
             _ => Err("not a session command".into()),

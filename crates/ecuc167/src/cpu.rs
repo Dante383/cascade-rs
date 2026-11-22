@@ -202,6 +202,11 @@ pub struct Wheel {
     pub cam: Option<Cam>,
     /// Position over two turns (0..2 * teeth).
     pos720: u32,
+    /// Slow-down per quarter of the 720° cycle (one cylinder's power stroke
+    /// each, 0 = none): a misfiring cylinder gives no push, so the crank
+    /// decelerates through its stroke. Tooth time grows linearly to
+    /// `1 + slow[k]` across quarter k.
+    pub slow: [f64; 4],
 }
 
 /// A cam level over a 720° cycle, in crank tooth positions (0..2 * teeth,
@@ -262,13 +267,19 @@ impl Wheel {
             edges: 0,
             cam: None,
             pos720: 0,
+            slow: [0.0; 4],
         }
     }
 
     /// Half a tooth pitch in CPU cycles at the current speed.
     fn half_pitch(&self, fcpu: u64) -> Option<u64> {
-        (self.rpm > 0.0)
-            .then(|| (fcpu as f64 * 60.0 / (self.rpm * self.teeth as f64) / 2.0).max(1.0) as u64)
+        let quarter = (self.teeth / 2).max(1);
+        let k = (self.pos720 / quarter) as usize % 4;
+        let x = (self.pos720 % quarter) as f64 / quarter as f64;
+        let f = 1.0 + self.slow[k] * x;
+        (self.rpm > 0.0).then(|| {
+            (f * fcpu as f64 * 60.0 / (self.rpm * self.teeth as f64) / 2.0).max(1.0) as u64
+        })
     }
 }
 

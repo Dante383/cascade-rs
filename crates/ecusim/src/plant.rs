@@ -106,10 +106,16 @@ pub enum Fault {
     CanEspSilent,
     /// No other node on the engine CAN bus (nothing acknowledges).
     CanBusDead,
+    /// A cylinder that does not fire (coil or plug lead): no push during
+    /// its power stroke, so the crank slows there.
+    Misfire1,
+    Misfire2,
+    Misfire3,
+    Misfire4,
 }
 
 impl Fault {
-    pub const ALL: [Fault; 22] = [
+    pub const ALL: [Fault; 26] = [
         Fault::MapShort,
         Fault::MapOpen,
         Fault::CoolantShort,
@@ -132,7 +138,22 @@ impl Fault {
         Fault::CanGearboxSilent,
         Fault::CanEspSilent,
         Fault::CanBusDead,
+        Fault::Misfire1,
+        Fault::Misfire2,
+        Fault::Misfire3,
+        Fault::Misfire4,
     ];
+
+    /// The cylinder that misfires (1-4), for misfire faults.
+    pub fn misfire_cylinder(self) -> Option<usize> {
+        match self {
+            Fault::Misfire1 => Some(1),
+            Fault::Misfire2 => Some(2),
+            Fault::Misfire3 => Some(3),
+            Fault::Misfire4 => Some(4),
+            _ => None,
+        }
+    }
 
     /// Name used on the socket (`SET fault.NAME on`).
     pub fn name(self) -> &'static str {
@@ -159,6 +180,10 @@ impl Fault {
             Fault::SrsPassengerAirbag => "srs_passenger_airbag",
             Fault::OilTempShort => "oil_temp_short",
             Fault::OilTempOpen => "oil_temp_open",
+            Fault::Misfire1 => "misfire_1",
+            Fault::Misfire2 => "misfire_2",
+            Fault::Misfire3 => "misfire_3",
+            Fault::Misfire4 => "misfire_4",
         }
     }
 
@@ -191,6 +216,10 @@ impl Fault {
             Fault::SrsPassengerAirbag => "Airbag: passenger bag resistance high",
             Fault::OilTempShort => "Oil temp sensor shorted (SIMK43)",
             Fault::OilTempOpen => "Oil temp sensor open circuit (SIMK43)",
+            Fault::Misfire1 => "Cylinder 1 misfires (coil or plug lead)",
+            Fault::Misfire2 => "Cylinder 2 misfires (coil or plug lead)",
+            Fault::Misfire3 => "Cylinder 3 misfires (coil or plug lead)",
+            Fault::Misfire4 => "Cylinder 4 misfires (coil or plug lead)",
         }
     }
 
@@ -220,6 +249,10 @@ impl Fault {
             Fault::SrsPassengerAirbag => "B1352",
             Fault::OilTempShort => "P0197",
             Fault::OilTempOpen => "P0198",
+            Fault::Misfire1 => "P0301",
+            Fault::Misfire2 => "P0302",
+            Fault::Misfire3 => "P0303",
+            Fault::Misfire4 => "P0304",
         }
     }
 
@@ -241,6 +274,10 @@ impl Fault {
             Fault::BatteryLow => (4, 0),
             Fault::WheelSpeedCircuit => (12, 0x3FF),
             Fault::CamMissing
+            | Fault::Misfire1
+            | Fault::Misfire2
+            | Fault::Misfire3
+            | Fault::Misfire4
             | Fault::CanGearboxSilent
             | Fault::CanEspSilent
             | Fault::CanBusDead
@@ -470,8 +507,15 @@ impl Plant {
         };
         let eff_mix = (1.0 - ((self.lambda - 1.0) / 0.6).powi(2)).clamp(0.0, 1.0);
         let eff_spark = (1.0 - ((o.advance_deg - 14.0) / 45.0).powi(2)).clamp(0.3, 1.0);
+        // misfiring cylinders give no torque
+        let dead = c
+            .faults
+            .iter()
+            .filter(|f| f.misfire_cylinder().is_some())
+            .count();
+        let firing = (4 - dead.min(4)) as f64 / 4.0;
         let torque = if burning && self.rpm > 80.0 {
-            1.4 * self.map_kpa / 32.0 * eff_mix * eff_spark
+            1.4 * self.map_kpa / 32.0 * eff_mix * eff_spark * firing
         } else {
             0.0
         };

@@ -316,6 +316,13 @@ fn cmd_run(o: RunOpts) -> Result<(), String> {
                 }
             }
         }
+        for &(t, q, f) in &o.misfire_at {
+            if ms(c.cycles) >= t
+                && let Some(w) = c.wheels.first_mut()
+            {
+                w.slow[q] = f;
+            }
+        }
         if let Some(&(t, r)) = o.rpm_at.iter().rev().find(|(t, _)| ms(c.cycles) >= *t)
             && let Some(w) = c.wheels.first_mut()
             && w.rpm != r

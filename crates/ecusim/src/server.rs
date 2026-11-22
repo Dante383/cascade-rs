@@ -77,6 +77,11 @@ fn wheels() -> Vec<Wheel> {
     vec![crank, vss_cc30, vss_cc13]
 }
 
+/// How much a misfiring cylinder's quarter of the cycle slows the crank
+/// (tooth time grows to 1 + this across the quarter). The ECU detects 10 %
+/// and more, not 4 %.
+const MISFIRE_SLOWDOWN: f64 = 0.12;
+
 /// Road-speed pulses per second per km/h, emulator-derived from each dump's
 /// speed byte: GK-20 on CC30 about 6.96, the non-immobiliser dump on CC13
 /// 6.37 (linear from 8 to 251 km/h).
@@ -559,6 +564,17 @@ impl Server {
             e.cpu.adc[ch] = v;
         }
         e.cpu.wheels[0].rpm = self.plant.rpm;
+        // a misfiring cylinder slows the crank through its power stroke:
+        // quarter of the 720° cycle per cylinder, firing order 1-3-4-2
+        // (found by slowing each quarter in turn: the ECU named P0303,
+        // P0304, P0302, P0301) [emulator-derived]
+        let mut slow = [0.0; 4];
+        for f in &eff.faults {
+            if let Some(cyl) = f.misfire_cylinder() {
+                slow[[3, 2, 0, 1][cyl - 1]] = MISFIRE_SLOWDOWN;
+            }
+        }
+        e.cpu.wheels[0].slow = slow;
         let cam_lost = eff.faults.contains(&Fault::CamMissing);
         if cam_lost != e.cpu.wheels[0].cam.is_none() {
             e.cpu.wheels[0].cam = if cam_lost {

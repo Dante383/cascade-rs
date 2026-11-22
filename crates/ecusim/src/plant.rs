@@ -954,7 +954,7 @@ mod tests {
             ..Default::default()
         };
         let dt = 0.002;
-        let mut run = |p: &mut Plant, c: &Controls, secs: f64, isc: &mut f64| {
+        let run = |p: &mut Plant, c: &Controls, secs: f64, isc: &mut f64| {
             for _ in 0..(secs / dt) as usize {
                 let o = ecu(p, isc);
                 p.step_closed(c, dt, &o, true);

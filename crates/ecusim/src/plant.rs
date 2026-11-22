@@ -23,7 +23,13 @@ pub struct Controls {
     pub intake_c: f64,
     /// Battery at rest, engine off.
     pub battery_v: f64,
+    /// Road speed for the open-loop model; the closed-loop engine drives the
+    /// car through its gearbox instead (see [`Plant::road_kmh`]).
     pub vehicle_kmh: f64,
+    /// Gear: 0 neutral, 1-5 (manual gearbox; the clutch is automatic).
+    pub gear: u8,
+    /// Brake pedal, 0-100 %.
+    pub brake: f64,
     /// Idle speed the model settles at.
     pub idle_rpm: f64,
     /// Fixed engine speed, overriding the model (0 = model).
@@ -299,6 +305,8 @@ impl Default for Controls {
             intake_c: 20.0,
             battery_v: 12.6,
             vehicle_kmh: 0.0,
+            gear: 0,
+            brake: 0.0,
             idle_rpm: 800.0,
             rpm_override: 0.0,
             battery_connected: true,
@@ -336,6 +344,17 @@ impl Controls {
             "intake" => self.intake_c = num(-15.0, 135.0)?,
             "battery" => self.battery_v = num(0.0, 24.0)?,
             "speed" => self.vehicle_kmh = num(0.0, 250.0)?,
+            "gear" => {
+                self.gear = match value {
+                    "n" | "N" | "neutral" => 0,
+                    v => v
+                        .parse::<u8>()
+                        .ok()
+                        .filter(|g| *g <= 5)
+                        .ok_or_else(|| format!("gear: n or 1-5, got {v:?}"))?,
+                }
+            }
+            "brake" => self.brake = num(0.0, 100.0)?,
             "idle" => self.idle_rpm = num(500.0, 2000.0)?,
             "rpm" => self.rpm_override = num(0.0, 7000.0)?,
             "battery_connected" => self.battery_connected = on()?,
@@ -398,7 +417,22 @@ pub struct Plant {
     pub lambda: f64,
     o2_mv: f64,
     cut_until: f64,
+    /// Car speed, m/s (closed-loop engine with gearbox).
+    pub v: f64,
+    /// The clutch is locked (engine and wheels turn together).
+    pub clutch_locked: bool,
 }
+
+/// Drivetrain [assumed: plausible GK 2.0 manual figures]: gear ratios,
+/// final drive, wheel radius (205/55 R16), mass with driver.
+pub const GEARS: [f64; 5] = [3.62, 1.95, 1.37, 1.03, 0.84];
+pub const FINAL_DRIVE: f64 = 4.06;
+pub const WHEEL_R: f64 = 0.316;
+pub const MASS_KG: f64 = 1_350.0;
+/// Engine torque per unit of the model's net torque, and the engine's
+/// inertia that makes one unit 600 rpm/s when free.
+const NM_PER_UNIT: f64 = 40.0;
+const ENGINE_J: f64 = NM_PER_UNIT / (600.0 * std::f64::consts::TAU / 60.0);
 
 /// Sensor values the ECU sees, as engineering values and ADC counts.
 #[derive(Clone, Debug, PartialEq)]
@@ -424,6 +458,8 @@ impl Default for Plant {
             lambda: 1.0,
             o2_mv: 450.0,
             cut_until: 0.0,
+            v: 0.0,
+            clutch_locked: false,
         }
     }
 }
@@ -525,12 +561,14 @@ impl Plant {
         } else {
             0.0
         };
-        self.rpm += 600.0 * (torque - friction) * dt;
+        self.drive(c, dt, (torque - friction) * NM_PER_UNIT);
         if c.ignition && c.starter && self.rpm < CRANK_RPM {
             self.rpm += (CRANK_RPM - self.rpm) * (dt / 0.2).min(1.0);
         }
         self.rpm = self.rpm.max(0.0);
-        self.engine = if burning && self.rpm > 400.0 {
+        // pushed by the wheels on overrun (fuel cut) it still counts as running
+        let turning = burning || (self.clutch_locked && self.rpm > 700.0 && c.ignition);
+        self.engine = if turning && self.rpm > 400.0 {
             Engine::Running
         } else if c.ignition && c.starter {
             Engine::Cranking
@@ -546,6 +584,69 @@ impl Plant {
             100.0
         };
         self.o2_mv += (o2 - self.o2_mv) * (dt / 0.06).min(1.0);
+    }
+
+    /// Engine and car through the gearbox for `dt` s; `engine_nm` is the
+    /// engine's net torque (combustion minus friction).
+    fn drive(&mut self, c: &Controls, dt: f64, engine_nm: f64) {
+        let w_e = self.rpm * std::f64::consts::TAU / 60.0;
+        // resistance at the wheels: rolling, air, brakes
+        let rolling = if self.v > 0.0 {
+            0.012 * MASS_KG * 9.81
+        } else {
+            0.0
+        };
+        let air = 0.5 * 1.2 * 0.62 * self.v * self.v;
+        let brake = if self.v > 0.0 {
+            c.brake / 100.0 * 0.9 * MASS_KG * 9.81
+        } else {
+            0.0
+        };
+        let road = rolling + air + brake;
+        if c.gear == 0 || self.v < 0.0 {
+            self.clutch_locked = false;
+            self.rpm += engine_nm / ENGINE_J * dt * 60.0 / std::f64::consts::TAU;
+            self.v = (self.v - road / MASS_KG * dt).max(0.0);
+            return;
+        }
+        let g = GEARS[c.gear as usize - 1] * FINAL_DRIVE;
+        let w_w = self.v / WHEEL_R * g; // engine speed the wheels ask for
+        let rpm_w = w_w * 60.0 / std::f64::consts::TAU;
+        if self.clutch_locked && rpm_w < 700.0 {
+            self.clutch_locked = false; // the automatic clutch opens near stall
+        }
+        if self.clutch_locked {
+            // engine and car as one inertia
+            let j = ENGINE_J + MASS_KG * (WHEEL_R / g).powi(2);
+            let w = w_e.max(w_w) + (engine_nm - road * WHEEL_R / g) / j * dt;
+            self.rpm = (w * 60.0 / std::f64::consts::TAU).max(0.0);
+            self.v = (w / g * WHEEL_R).max(0.0);
+            return;
+        }
+        // slipping clutch: pulling away it engages with the accelerator,
+        // above 700 rpm at the wheels fully
+        let engage = if rpm_w < 700.0 {
+            (c.throttle / 15.0).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        let tc = engage * ((w_e - w_w) * 20.0).clamp(-300.0, 300.0);
+        self.rpm += (engine_nm - tc) / ENGINE_J * dt * 60.0 / std::f64::consts::TAU;
+        self.v = (self.v + (tc * g / WHEEL_R - road) / MASS_KG * dt).max(0.0);
+        let rpm_w = self.v / WHEEL_R * g * 60.0 / std::f64::consts::TAU;
+        if engage >= 1.0 && rpm_w >= 700.0 && (self.rpm - rpm_w).abs() < 40.0 {
+            self.clutch_locked = true;
+            self.rpm = rpm_w;
+        }
+    }
+
+    /// Road speed, km/h: from the car in closed loop, the control otherwise.
+    pub fn road_kmh(&self, c: &Controls) -> f64 {
+        if self.closed_loop {
+            self.v * 3.6
+        } else {
+            c.vehicle_kmh
+        }
     }
 
     /// Sensor values for the controls and the current state.
@@ -842,6 +943,49 @@ mod tests {
             p.step_closed(&c, dt, &o, false);
         }
         assert_eq!((p.engine, p.rpm), (Engine::Off, 0.0));
+    }
+
+    #[test]
+    fn drives_through_the_gears_and_brakes_to_a_stop() {
+        let (mut p, mut isc) = (Plant::default(), 27.0);
+        let mut c = Controls {
+            ignition: true,
+            starter: true,
+            ..Default::default()
+        };
+        let dt = 0.002;
+        let mut run = |p: &mut Plant, c: &Controls, secs: f64, isc: &mut f64| {
+            for _ in 0..(secs / dt) as usize {
+                let o = ecu(p, isc);
+                p.step_closed(c, dt, &o, true);
+            }
+        };
+        run(&mut p, &c, 2.0, &mut isc);
+        c.starter = false;
+        run(&mut p, &c, 10.0, &mut isc);
+        assert_eq!(p.engine, Engine::Running);
+        // pull away in first, then up to third
+        c.gear = 1;
+        c.throttle = 40.0;
+        run(&mut p, &c, 4.0, &mut isc);
+        assert!(p.road_kmh(&c) > 10.0, "moving: {}", p.road_kmh(&c));
+        assert!(p.clutch_locked, "clutch engaged");
+        c.gear = 2;
+        run(&mut p, &c, 4.0, &mut isc);
+        c.gear = 3;
+        run(&mut p, &c, 4.0, &mut isc);
+        let v = p.road_kmh(&c);
+        assert!(v > 40.0, "third gear speed: {v}");
+        // engine speed matches the wheels in gear
+        let expect = p.v / WHEEL_R * GEARS[2] * FINAL_DRIVE * 60.0 / std::f64::consts::TAU;
+        assert!((p.rpm - expect).abs() < 5.0);
+        // brake to a stop: the clutch opens, the engine keeps idling
+        c.throttle = 0.0;
+        c.brake = 60.0;
+        run(&mut p, &c, 10.0, &mut isc);
+        assert_eq!(p.road_kmh(&c), 0.0);
+        assert_eq!(p.engine, Engine::Running);
+        assert!(!p.clutch_locked);
     }
 
     #[test]

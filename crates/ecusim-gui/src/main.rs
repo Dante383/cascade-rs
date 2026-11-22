@@ -64,8 +64,9 @@ impl Panel {
     fn new(socket: PathBuf, cx: &mut Context<Self>) -> Self {
         // name, label, unit, min, max, step, default, decimals
         #[allow(clippy::type_complexity)]
-        let specs: [(&str, &str, &str, f32, f32, f32, f32, usize); 6] = [
+        let specs: [(&str, &str, &str, f32, f32, f32, f32, usize); 7] = [
             ("throttle", "Throttle", "%", 0., 100., 1., 0., 0),
+            ("brake", "Brake", "%", 0., 100., 1., 0., 0),
             ("coolant", "Coolant", "°C", -15., 130., 1., 20., 0),
             ("intake", "Intake air", "°C", -15., 80., 1., 20., 0),
             ("battery", "Battery (rest)", "V", 9., 15., 0.1, 12.6, 1),
@@ -541,6 +542,8 @@ impl Panel {
             .iter()
             .fold(div().flex().flex_col().gap(px(10.)), |d, c| {
                 let v = c.state.read(cx).value().start();
+                // with the gearbox the road speed comes from the car
+                let driven = c.name == "speed" && self.get("model") == "closed";
                 let unused = c.name == "speed" && self.get("speed_input") == "none";
                 d.child(
                     div()
@@ -560,18 +563,64 @@ impl Panel {
                                 )
                                 .child(div().text_sm().text_color(rgb(DIM)).child(if unused {
                                     "not read".to_string()
+                                } else if driven {
+                                    format!("{} km/h (gearbox)", self.get("speed"))
                                 } else {
                                     format!("{:.*} {}", c.decimals, v, c.unit)
                                 })),
                         )
-                        .child(Slider::new(&c.state).disabled(unused)),
+                        .child(Slider::new(&c.state).disabled(unused || driven)),
                 )
             });
+        // gear lever (the clutch is automatic)
+        let gear = self.get("gear").to_string();
+        let gears = ["n", "1", "2", "3", "4", "5"].into_iter().fold(
+            div().flex().flex_row().gap(px(6.)).items_center(),
+            |d, g| {
+                let on = gear == g;
+                d.child(
+                    div()
+                        .id(SharedString::from(format!("gear-{g}")))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .w(px(36.))
+                        .h(px(30.))
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_color(rgb(if on { ACCENT } else { EDGE }))
+                        .text_sm()
+                        .text_color(rgb(if on { ACCENT } else { TEXT }))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgb(0x1f2024)))
+                        .child(g.to_uppercase())
+                        .on_click(cx.listener(move |v, _, _, cx| {
+                            v.set("gear", g);
+                            cx.notify();
+                        })),
+                )
+            },
+        );
         card()
             .gap(px(12.))
             .w(px(340.))
             .flex_none()
             .child(caption("DRIVE"))
+            .when(self.get("model") == "closed", |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .child(gears)
+                        .child(caption(if self.get("clutch") == "locked" {
+                            "clutch in"
+                        } else {
+                            "clutch slipping"
+                        })),
+                )
+            })
             .child(sliders)
     }
 

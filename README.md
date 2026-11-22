@@ -162,6 +162,22 @@ and a fuel cut stalls it. The physics is invented and calibrated to that
 dump [assumed]; other dumps use an open-loop model (engine speed follows the
 starter and throttle). `ecusim set model open` forces open loop.
 
+**Driving.** The closed-loop engine drives the car through a five-speed
+gearbox with an automatic clutch (`ecusim set gear 1`, `throttle 40`,
+`brake 30`; the panel has a gear lever). Engine and car are one inertia
+when the clutch is in, the clutch slips while pulling away and opens near
+stall, and rolling, air and brake drag slow the car. The car's speed is the
+road speed the ECU, the ABS models and the CAN bus see. Gear ratios, mass
+and drag are plausible figures, not measured [assumed].
+
+**Misfires.** `fault.misfire_1` to `misfire_4` stop a cylinder firing: it
+gives no torque, and the crank slows through its power stroke, the signal
+the ECU's own misfire monitor looks for. The GK 2.0 2003 dump stores P0301
+to P0304 for the right cylinder (its quarters of the cycle in firing order
+1-3-4-2, found by slowing each in turn), with the engine between about
+1,100 and 2,800 rpm off idle: drive in third at 50 km/h and the code is
+there within a minute; at idle it is not detected.
+
 **The dumps.** All from the OpenGK collection, immobiliser disabled:
 
 | Dump | Family | Notes |

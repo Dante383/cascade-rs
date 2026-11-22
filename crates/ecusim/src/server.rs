@@ -555,7 +555,9 @@ impl Server {
             (false, true) => self.ecu = None,
             _ => {}
         }
-        let eff = self.effective_controls();
+        let mut eff = self.effective_controls();
+        // the closed-loop engine drives the car: its speed is the road speed
+        eff.vehicle_kmh = self.plant.road_kmh(&self.controls);
         let s = self.plant.sensors(&eff);
         let Some(e) = &mut self.ecu else {
             return;
@@ -584,7 +586,7 @@ impl Server {
             };
         }
         let input = speed_input(&e.cpu);
-        let kmh = self.controls.vehicle_kmh;
+        let kmh = eff.vehicle_kmh;
         e.cpu.wheels[1].rpm = if input == Some("cc30") {
             kmh * VSS_HZ_PER_KMH_CC30 * 60.0
         } else {
@@ -750,7 +752,25 @@ impl Server {
             ("battery".into(), format!("{:.2}", s.battery_v)),
             ("map".into(), format!("{:.0}", s.map_kpa)),
             ("o2_front".into(), format!("{:.0}", s.o2_front_mv)),
-            ("speed".into(), format!("{:.0}", c.vehicle_kmh)),
+            ("speed".into(), format!("{:.0}", self.plant.road_kmh(c))),
+            (
+                "gear".into(),
+                if c.gear == 0 {
+                    "n".into()
+                } else {
+                    c.gear.to_string()
+                },
+            ),
+            ("brake".into(), format!("{:.0}", c.brake)),
+            (
+                "clutch".into(),
+                if self.plant.clutch_locked {
+                    "locked"
+                } else {
+                    "slipping"
+                }
+                .into(),
+            ),
             ("idle".into(), format!("{:.0}", c.idle_rpm)),
             (
                 "adc".into(),

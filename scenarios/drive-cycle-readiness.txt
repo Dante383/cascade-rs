@@ -1,9 +1,9 @@
 # An OBD drive cycle at 4x time (about 6 minutes wall, 24 simulated): clear
 # the codes first (kdiag clear --allow-clear), run this on a warm running
 # engine, then `kdiag readiness`. On the GK 2.0 2003 dump it completes the
-# misfire, fuel system, catalyst and O2 heater monitors; O2 sensor and EVAP
-# stay incomplete, and it stores P0325 (knock sensor: its chip is not
-# emulated) and P0134/P0140 (O2 activity) [emulator-derived].
+# misfire, fuel system, catalyst, components and O2 heater monitors; O2
+# sensor and EVAP stay incomplete, and the EVAP monitor stores P0455, at
+# times with P0451 (the EVAP system is not modelled) [emulator-derived].
 0    time 4
 0    coolant 90
 0    gear n

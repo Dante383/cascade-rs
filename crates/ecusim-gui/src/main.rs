@@ -531,6 +531,7 @@ impl Panel {
             .child(self.gauge("Front O2", self.get("o2_front").into(), "mV"))
             .when(self.get("model") == "closed" && engine == "running", |d| {
                 d.child(self.gauge("Mixture λ", self.get("lambda").into(), ""))
+                    .child(self.gauge("Spark advance", self.get("advance").into(), "° BTDC"))
             })
             .child(self.gauge("ECU coolant", ecu("ecu_coolant"), "°C"))
             .child(self.gauge("ECU road speed", ecu("ecu_speed"), "km/h"))

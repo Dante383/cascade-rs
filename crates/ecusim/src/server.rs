@@ -160,6 +160,11 @@ impl Client {
     }
 }
 
+/// `ECUSIM_TRACE_REPORTS=1`: print each fault-monitor result the ECU
+/// reports (debugging aid, to the server's stderr).
+static TRACE_REPORTS: std::sync::LazyLock<bool> =
+    std::sync::LazyLock::new(|| std::env::var_os("ECUSIM_TRACE_REPORTS").is_some());
+
 #[derive(Clone)]
 struct Ecu {
     cpu: Cpu,
@@ -264,6 +269,9 @@ impl Ecu {
             }
             if let Err(e) = self.cpu.step() {
                 self.stopped = Some(e.to_string());
+            }
+            if *TRACE_REPORTS && self.cpu.pc() == ecu_view::REPORT_ROUTINE {
+                ecu_view::trace_report(&self.cpu, fcpu());
             }
             let fast = self.cpu.bit_cycles() < fcpu() / 5_000; // above 5 kbaud: K-line speed
             for ev in self.cpu.events.drain(..) {
@@ -683,6 +691,9 @@ impl Server {
         let c = &self.controls;
         let s = self.plant.sensors(c);
         let on = |b: bool| if b { "on" } else { "off" }.to_string();
+        // what the ECU commands (mapped dump only)
+        let outputs = self.ecu.as_ref().and_then(|e| ecu_view::outputs(&e.cpu));
+        let out = |f: fn(&ecu_view::Outputs) -> String| outputs.as_ref().map_or("-".into(), f);
         let mut kv: Vec<(String, String)> = vec![
             ("ignition".into(), on(c.ignition)),
             ("abs_dtcs".into(), vehicle::codes_text(&self.mods[0])),
@@ -762,21 +773,12 @@ impl Server {
                 format!("{:.2}", self.plant.lambda.min(9.9)),
             ),
             ("rpm".into(), format!("{:.0}", self.plant.rpm)),
-            (
-                "advance".into(),
-                self.ecu
-                    .as_ref()
-                    .and_then(|e| ecu_view::outputs(&e.cpu))
-                    .map_or("-".into(), |o| format!("{:.1}", o.advance_deg)),
-            ),
+            ("advance".into(), out(|o| format!("{:.1}", o.advance_deg))),
+            ("inj_ms".into(), out(|o| format!("{:.2}", o.injection_ms))),
+            ("torque".into(), format!("{:.0}", self.plant.dyno_nm)),
             (
                 "idle_air".into(),
-                self.ecu
-                    .as_ref()
-                    .and_then(|e| ecu_view::outputs(&e.cpu))
-                    .map_or("-".into(), |o| {
-                        format!("{:.1}/{:.0}", o.idle_air_pct, o.target_idle)
-                    }),
+                out(|o| format!("{:.1}/{:.0}", o.idle_air_pct, o.target_idle)),
             ),
             ("throttle".into(), format!("{:.0}", c.throttle)),
             ("coolant".into(), format!("{:.1}", c.coolant_c)),

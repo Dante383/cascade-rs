@@ -134,3 +134,26 @@ pub fn outputs(cpu: &Cpu) -> Option<Outputs> {
         target_idle: block_u16(cpu, 21) as i16 as f64,
     })
 }
+
+/// The routine every fault monitor calls with its verdict (R12: the path's
+/// record at `RECORDS + RECORD_LEN * path`, R13: its code-table row; CA66
+/// nonzero is assumed to be a failure, its value the kind)
+/// [emulator-derived, GK 2.0 2003 dump].
+pub const REPORT_ROUTINE: u32 = 0x7_269E;
+
+/// Print one monitor verdict: ECU time, path, its code, CA66 and the
+/// record's status byte before the call.
+pub fn trace_report(cpu: &Cpu, fcpu: u64) {
+    if !layout_known(cpu) {
+        return;
+    }
+    let record = cpu.gpr(12) as u32;
+    let path = record.wrapping_sub(RECORDS) / RECORD_LEN;
+    let code = cpu.peek16(CODE_TABLE + CODE_ROW * path);
+    eprintln!(
+        "report t={:.2} path={path} code=P{code:04X} ca66={} status={:02X}",
+        cpu.cycles as f64 / fcpu as f64,
+        cpu.peek8(0xCA66),
+        cpu.peek8(record),
+    );
+}

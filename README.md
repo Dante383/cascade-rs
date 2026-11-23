@@ -201,9 +201,14 @@ P0507). Lift off above about 2,400 rpm and the ECU cuts the fuel: the
 injectors stop (it keeps their timer channels running without switching the
 pins), the front O2 reads plain air, and fuel returns below about 1,500
 rpm. `idle_air` in the status line is the ECU's idle air and target speed.
-A long full-throttle pull can still store P0121: the simulated manifold
-pressure near full throttle is above what the ECU's throttle model expects
-[open].
+A long full-throttle pull right after power-up stores P0121: the ECU
+expects less air at full throttle than the engine draws until it has
+learned otherwise, and the emulated ECU starts without the learned values a
+car keeps in battery-backed memory. In one session the first two hard pulls
+fail the check and the third passes (the code drops to history), as after a
+battery disconnect on a car. `ECUSIM_TRACE_REPORTS=1 ecusim serve ...`
+prints every monitor verdict the ECU reports (path, code, pass or failure
+kind), which is how this was found.
 
 **The dumps.** All from the OpenGK collection, immobiliser disabled:
 
@@ -261,13 +266,23 @@ markers sit on the four intake ports and are approximate). The scans stay
 outside the repository: convert them with `tools/obj2glb.py IN.obj OUT.glb`
 (`--grid 5` decimates the 13-million-triangle engine scan to 0.7 million).
 
+**Dyno.** `ecusim set rpm N` puts the closed-loop engine on a dyno: it is
+held at that speed (and motored through a fuel cut) while the ECU runs its
+own code against it. `tools/dyno_sweep.py` steps through engine speeds and
+throttle openings and tabulates what the ECU commands: spark advance,
+injection time, mixture, with the manifold pressure the model makes. The
+`torque` it reports is the model's, scaled for how fast the engine revs,
+not a measured torque curve [assumed]. Loading the engine at 0 km/h makes
+the ECU store P0501 (vehicle speed), as on a real engine dyno. The tables
+come from the dump: keep them out of the repository.
+
 **Readiness.** `kdiag readiness` reads the OBD monitors and the
 check-engine lamp. After clearing codes, `scenarios/drive-cycle-readiness.txt`
-completes some of the ECU's monitors (misfire, catalyst, O2 heater; which
-ones varies from run to run). The ECU's plausibility checks also find what
-the simulation does not model: the knock sensor (P0325; its chip is not
-emulated) and, depending on the run, throttle against manifold pressure
-(P0121) or coolant behaviour (P0116). While such a sensor code is present
+completes five of the ECU's seven monitors (misfire, fuel system, catalyst,
+components, O2 heater). The coolant reading moves a few degrees with the
+thermostat while the engine runs hot: with a perfectly steady reading the
+ECU's warm-up check stored P0116. Its EVAP monitor finds the EVAP system
+the simulation does not model (P0455, at times with P0451). While such a sensor code is present
 the ECU can suspend other monitors, misfire detection included, as it would
 on a car. Give the ECU a few seconds after power-up before cranking: it
 does not fuel while it initialises.

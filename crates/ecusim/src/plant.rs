@@ -32,7 +32,9 @@ pub struct Controls {
     pub brake: f64,
     /// Idle speed the model settles at.
     pub idle_rpm: f64,
-    /// Fixed engine speed, overriding the model (0 = model).
+    /// Fixed engine speed, overriding the model (0 = model). With the
+    /// closed-loop engine this is a dyno: the engine is held at this speed
+    /// and [`Plant::dyno_nm`] is the torque the brake absorbs.
     pub rpm_override: f64,
     /// The ECU's battery supply (KL30). Off wipes its memory, fault codes
     /// included; the ignition only switches the engine and the K-line.
@@ -441,6 +443,10 @@ pub struct Plant {
     /// factor (-1..1) and its random source.
     rough: f64,
     seed: u64,
+    /// Engine torque at the crank net of friction, last step, in the
+    /// model's units x 40 (tuned for how fast the engine revs, not a
+    /// measured torque curve; friction is high) [assumed].
+    pub dyno_nm: f64,
 }
 
 /// Drivetrain [assumed: plausible GK 2.0 manual figures]: gear ratios,
@@ -483,6 +489,7 @@ impl Default for Plant {
             clutch_locked: false,
             rough: 0.0,
             seed: 0x9e37_79b9_7f4a_7c15,
+            dyno_nm: 0.0,
         }
     }
 }
@@ -595,7 +602,16 @@ impl Plant {
         } else {
             0.0
         };
-        self.drive(c, dt, (torque - friction) * NM_PER_UNIT);
+        self.dyno_nm = (torque - friction) * NM_PER_UNIT;
+        if c.rpm_override > 0.0 && (burning || self.rpm > 400.0) && c.ignition {
+            // on the dyno: it holds the speed (and motors the engine through
+            // a fuel cut), the car stays put
+            self.rpm = c.rpm_override;
+            self.v = 0.0;
+            self.clutch_locked = false;
+        } else {
+            self.drive(c, dt, self.dyno_nm);
+        }
         if c.ignition && c.starter && self.rpm < CRANK_RPM {
             self.rpm += (CRANK_RPM - self.rpm) * (dt / 0.2).min(1.0);
         }
@@ -700,6 +716,21 @@ impl Plant {
         }
     }
 
+    /// The coolant sensor's temperature: the set value, plus the thermostat
+    /// cycling a hot running engine shows (it opens and closes, a few
+    /// degrees either way over about a minute). The GK ECU checks the
+    /// coolant moves once the engine has made enough heat (P0116 with a
+    /// perfectly steady reading).
+    pub fn coolant_reading(&self, c: &Controls) -> f64 {
+        let hot = self.engine == Engine::Running && c.coolant_c >= 75.0;
+        let ripple = if hot {
+            2.5 * (self.t * std::f64::consts::TAU / 60.0).sin()
+        } else {
+            0.0
+        };
+        c.coolant_c + ripple
+    }
+
     /// Sensor values for the controls and the current state.
     pub fn sensors(&self, c: &Controls) -> Sensors {
         let running = self.engine == Engine::Running;
@@ -761,7 +792,7 @@ impl Plant {
             (3, adc_o2(o2_rear_mv)),
             (4, adc_battery(battery_v)),
             (10, adc_throttle(throttle_deg)),
-            (11, adc_ntc(c.coolant_c)),
+            (11, adc_ntc(self.coolant_reading(c))),
             (14, adc_ntc(c.intake_c)),
             // EVAP pressure and the wheel-speed signal line: mid-scale is
             // within range for the ECU (nothing else known about them)
@@ -1012,6 +1043,60 @@ mod tests {
             idle_air_pct: *isc,
             target_idle: 830.0,
         }
+    }
+
+    #[test]
+    fn the_dyno_holds_the_speed_even_through_a_fuel_cut() {
+        let (mut p, mut isc) = (Plant::default(), 27.0);
+        let mut c = Controls {
+            ignition: true,
+            starter: true,
+            ..Default::default()
+        };
+        let dt = 0.002;
+        for i in 0..5_000 {
+            if i == 1000 {
+                c.starter = false;
+            }
+            let o = ecu(&p, &mut isc);
+            p.step_closed(&c, dt, &o, true);
+        }
+        c.rpm_override = 3000.0;
+        c.throttle = 60.0;
+        for _ in 0..2_000 {
+            let o = ecu(&p, &mut isc);
+            p.step_closed(&c, dt, &o, true);
+        }
+        assert_eq!((p.rpm, p.v), (3000.0, 0.0));
+        assert!(p.dyno_nm > 0.0, "it pulls: {}", p.dyno_nm);
+        // fuel cut: the dyno motors it
+        for _ in 0..500 {
+            let o = ecu(&p, &mut isc);
+            p.step_closed(&c, dt, &o, false);
+        }
+        assert_eq!(p.rpm, 3000.0);
+        assert!(p.dyno_nm < 0.0, "motored: {}", p.dyno_nm);
+    }
+
+    #[test]
+    fn hot_coolant_moves_with_the_thermostat() {
+        let mut p = Plant::default();
+        let c = Controls {
+            coolant_c: 90.0,
+            ..Default::default()
+        };
+        assert_eq!(p.coolant_reading(&c), 90.0, "engine off: as set");
+        p.engine = Engine::Running;
+        let seen: Vec<f64> = (0..60)
+            .map(|s| {
+                p.t = s as f64;
+                p.coolant_reading(&c)
+            })
+            .collect();
+        let (lo, hi) = seen
+            .iter()
+            .fold((f64::MAX, f64::MIN), |(l, h), &v| (l.min(v), h.max(v)));
+        assert!(hi - lo > 4.0 && hi - lo < 6.0, "{lo}..{hi}");
     }
 
     #[test]

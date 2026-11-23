@@ -192,6 +192,19 @@ code is stored [real-car behaviour assumed]. `advance` in the status line is the
 spark advance. The noise levels are guesses [assumed]; the window the ECU
 checks is from the dump.
 
+**Idle and overrun.** After a start the GK 2.0 2003 dump holds its idle
+air open until the engine speed sags once; the simulated engine's torque
+wanders by a few percent from one combustion to the next, as a real one's
+does, so the idle comes down to its 830 rpm target about 6 s after a hot
+start (with a perfectly steady engine it stayed at 1,200 rpm and stored
+P0507). Lift off above about 2,400 rpm and the ECU cuts the fuel: the
+injectors stop (it keeps their timer channels running without switching the
+pins), the front O2 reads plain air, and fuel returns below about 1,500
+rpm. `idle_air` in the status line is the ECU's idle air and target speed.
+A long full-throttle pull can still store P0121: the simulated manifold
+pressure near full throttle is above what the ECU's throttle model expects
+[open].
+
 **The dumps.** All from the OpenGK collection, immobiliser disabled:
 
 | Dump | Family | Notes |

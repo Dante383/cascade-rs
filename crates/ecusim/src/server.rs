@@ -274,8 +274,15 @@ impl Ecu {
                     Event::Compare {
                         unit: 0, ch: 12, ..
                     } => self.spark += 1,
+                    // an injector pulse: a match that switches the pin
+                    // (compare modes 1 and 3). The ECU keeps its
+                    // interrupt-only matches (mode 2) running in overrun
+                    // fuel cut, with the pulses off.
                     Event::Compare {
-                        unit: 0, ch: 0..=3, ..
+                        unit: 0,
+                        ch: 0..=3,
+                        mode: 5 | 7,
+                        ..
                     } => {
                         self.inj += 1;
                         self.inj_at = virt;
@@ -761,6 +768,15 @@ impl Server {
                     .as_ref()
                     .and_then(|e| ecu_view::outputs(&e.cpu))
                     .map_or("-".into(), |o| format!("{:.1}", o.advance_deg)),
+            ),
+            (
+                "idle_air".into(),
+                self.ecu
+                    .as_ref()
+                    .and_then(|e| ecu_view::outputs(&e.cpu))
+                    .map_or("-".into(), |o| {
+                        format!("{:.1}/{:.0}", o.idle_air_pct, o.target_idle)
+                    }),
             ),
             ("throttle".into(), format!("{:.0}", c.throttle)),
             ("coolant".into(), format!("{:.1}", c.coolant_c)),

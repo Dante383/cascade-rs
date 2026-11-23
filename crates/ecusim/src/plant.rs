@@ -437,6 +437,10 @@ pub struct Plant {
     pub v: f64,
     /// The clutch is locked (engine and wheels turn together).
     pub clutch_locked: bool,
+    /// Combustion-to-combustion variation: a slowly wandering torque
+    /// factor (-1..1) and its random source.
+    rough: f64,
+    seed: u64,
 }
 
 /// Drivetrain [assumed: plausible GK 2.0 manual figures]: gear ratios,
@@ -477,6 +481,8 @@ impl Default for Plant {
             cut_until: 0.0,
             v: 0.0,
             clutch_locked: false,
+            rough: 0.0,
+            seed: 0x9e37_79b9_7f4a_7c15,
         }
     }
 }
@@ -567,8 +573,19 @@ impl Plant {
             .filter(|f| f.misfire_cylinder().is_some())
             .count();
         let firing = (4 - dead.min(4)) as f64 / 4.0;
+        // no two combustions are alike: the torque wanders by a few percent,
+        // so idle speed is never perfectly flat (the GK ECU's after-start
+        // idle waits for the speed to sag before it closes its idle loop)
+        self.seed ^= self.seed << 13;
+        self.seed ^= self.seed >> 7;
+        self.seed ^= self.seed << 17;
+        let r = (self.seed % 2001) as f64 / 1000.0 - 1.0;
+        // Ornstein-Uhlenbeck: unit variance, correlated over ~0.4 s
+        let tau = 0.4;
+        self.rough += -self.rough * (dt / tau).min(1.0) + r * 3f64.sqrt() * (2.0 * dt / tau).sqrt();
+        self.rough = self.rough.clamp(-3.0, 3.0);
         let torque = if burning && self.rpm > 80.0 {
-            1.4 * self.map_kpa / 32.0 * eff_mix * eff_spark * firing
+            1.4 * self.map_kpa / 32.0 * eff_mix * eff_spark * firing * (1.0 + 0.03 * self.rough)
         } else {
             0.0
         };

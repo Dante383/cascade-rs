@@ -125,10 +125,14 @@ pub enum Fault {
     /// Low-octane fuel: the engine knocks under load and the ECU's knock
     /// control retards the ignition.
     BadFuel,
+    /// The fuel cap is off: the EVAP system cannot hold a vacuum.
+    EvapLeakLarge,
+    /// A cracked EVAP hose: the vacuum decays too fast.
+    EvapLeakSmall,
 }
 
 impl Fault {
-    pub const ALL: [Fault; 28] = [
+    pub const ALL: [Fault; 30] = [
         Fault::MapShort,
         Fault::MapOpen,
         Fault::CoolantShort,
@@ -157,6 +161,8 @@ impl Fault {
         Fault::Misfire4,
         Fault::KnockSensorOpen,
         Fault::BadFuel,
+        Fault::EvapLeakLarge,
+        Fault::EvapLeakSmall,
     ];
 
     /// The cylinder that misfires (1-4), for misfire faults.
@@ -201,6 +207,8 @@ impl Fault {
             Fault::Misfire4 => "misfire_4",
             Fault::KnockSensorOpen => "knock_sensor_open",
             Fault::BadFuel => "bad_fuel",
+            Fault::EvapLeakLarge => "evap_leak_large",
+            Fault::EvapLeakSmall => "evap_leak_small",
         }
     }
 
@@ -239,6 +247,8 @@ impl Fault {
             Fault::Misfire4 => "Cylinder 4 misfires (coil or plug lead)",
             Fault::KnockSensorOpen => "Knock sensor open circuit",
             Fault::BadFuel => "Low-octane fuel: knocks under load",
+            Fault::EvapLeakLarge => "Fuel cap off (EVAP large leak)",
+            Fault::EvapLeakSmall => "Cracked EVAP hose (small leak)",
         }
     }
 
@@ -274,6 +284,8 @@ impl Fault {
             Fault::Misfire4 => "P0304",
             Fault::KnockSensorOpen => "P0325",
             Fault::BadFuel => "– (retards timing)",
+            Fault::EvapLeakLarge => "P0455",
+            Fault::EvapLeakSmall => "P0442",
         }
     }
 
@@ -301,6 +313,8 @@ impl Fault {
             | Fault::Misfire4
             | Fault::KnockSensorOpen
             | Fault::BadFuel
+            | Fault::EvapLeakLarge
+            | Fault::EvapLeakSmall
             | Fault::CanGearboxSilent
             | Fault::CanEspSilent
             | Fault::CanBusDead
@@ -447,6 +461,13 @@ pub struct Plant {
     /// model's units x 40 (tuned for how fast the engine revs, not a
     /// measured torque curve; friction is high) [assumed].
     pub dyno_nm: f64,
+    /// EVAP system (fuel tank and canister) pressure against the
+    /// atmosphere, kPa (negative: vacuum), and the ECU's commands that move
+    /// it: purge valve duty (0-1) and whether the system is sealed (its
+    /// leak test closes the canister vent).
+    pub evap_kpa: f64,
+    pub evap_purge: f64,
+    pub evap_sealed: bool,
 }
 
 /// Drivetrain [assumed: plausible GK 2.0 manual figures]: gear ratios,
@@ -490,6 +511,9 @@ impl Default for Plant {
             rough: 0.0,
             seed: 0x9e37_79b9_7f4a_7c15,
             dyno_nm: 0.0,
+            evap_kpa: 0.0,
+            evap_purge: 0.0,
+            evap_sealed: false,
         }
     }
 }
@@ -603,6 +627,7 @@ impl Plant {
             0.0
         };
         self.dyno_nm = (torque - friction) * NM_PER_UNIT;
+        self.step_evap(c, dt);
         if c.rpm_override > 0.0 && (burning || self.rpm > 400.0) && c.ignition {
             // on the dyno: it holds the speed (and motors the engine through
             // a fuel cut), the car stays put
@@ -716,6 +741,36 @@ impl Plant {
         }
     }
 
+    /// The EVAP system (tank and canister): the purge valve draws it
+    /// towards manifold pressure, levelling off as the canister and lines
+    /// limit the flow; with the canister vent open it is back at the
+    /// atmosphere within a second; sealed, it holds apart from a slow leak
+    /// (or a fast one with a leak fault) and fuel vapour building pressure.
+    /// Rates are plausible and fitted to the GK 2.0 2003 dump's leak test
+    /// (its pull-down rate check), not measured [assumed].
+    fn step_evap(&mut self, c: &Controls, dt: f64) {
+        const FLOW: f64 = 0.007; // kPa/s per kPa of manifold vacuum, valve open
+        const LIMIT_KPA: f64 = 2.5;
+        let manifold_vac = (101.0 - self.map_kpa).max(0.0);
+        // a solenoid valve: below ~6 % duty it does not open
+        let open = ((self.evap_purge - 0.06) / 0.94).max(0.0);
+        let room = (1.0 + self.evap_kpa / LIMIT_KPA).max(0.0);
+        let mut dp = -open * FLOW * manifold_vac * room;
+        if self.evap_sealed {
+            let leak_tau = if c.faults.contains(&Fault::EvapLeakLarge) {
+                2.0
+            } else if c.faults.contains(&Fault::EvapLeakSmall) {
+                25.0
+            } else {
+                2000.0
+            };
+            dp += -self.evap_kpa / leak_tau + 0.001;
+        } else {
+            dp += -self.evap_kpa / 0.5;
+        }
+        self.evap_kpa = (self.evap_kpa + dp * dt).clamp(-6.0, 2.0);
+    }
+
     /// The coolant sensor's temperature: the set value, plus the thermostat
     /// cycling a hot running engine shows (it opens and closes, a few
     /// degrees either way over about a minute). The GK ECU checks the
@@ -794,9 +849,11 @@ impl Plant {
             (10, adc_throttle(throttle_deg)),
             (11, adc_ntc(self.coolant_reading(c))),
             (14, adc_ntc(c.intake_c)),
-            // EVAP pressure and the wheel-speed signal line: mid-scale is
-            // within range for the ECU (nothing else known about them)
-            (8, 0x200),
+            // EVAP pressure: mid-scale at atmospheric, 100 counts per kPa
+            // [assumed: the ECU's test reads it within about +-2.5 kPa];
+            // the wheel-speed signal line: mid-scale is within
+            // range for the ECU (nothing else known about it)
+            (8, clamp10(512.0 + self.evap_kpa * 100.0)),
             (12, 0x200),
         ];
         let mut adc: Vec<(usize, u16)> = first.into_iter().chain(adc).collect();
@@ -1076,6 +1133,45 @@ mod tests {
         }
         assert_eq!(p.rpm, 3000.0);
         assert!(p.dyno_nm < 0.0, "motored: {}", p.dyno_nm);
+    }
+
+    #[test]
+    fn evap_holds_a_vacuum_unless_it_leaks() {
+        let run = |faults: &[Fault]| {
+            let mut p = Plant {
+                map_kpa: 30.0,
+                evap_sealed: true,
+                ..Default::default()
+            };
+            let mut c = Controls::default();
+            c.faults.extend(faults.iter().copied());
+            p.evap_purge = 0.3; // pull down
+            for _ in 0..3000 {
+                p.step_evap(&c, 0.002);
+            }
+            let pulled = p.evap_kpa;
+            p.evap_purge = 0.02; // shut (below the valve's dead band)
+            for _ in 0..5000 {
+                p.step_evap(&c, 0.002);
+            }
+            (pulled, p.evap_kpa)
+        };
+        let (pulled, held) = run(&[]);
+        assert!(pulled < -0.6, "pulls a vacuum: {pulled}");
+        assert!(held < pulled * 0.9, "holds it: {held}");
+        let (_, small) = run(&[Fault::EvapLeakSmall]);
+        assert!(small > held + 0.1, "small leak decays: {small}");
+        let (pulled_large, _) = run(&[Fault::EvapLeakLarge]);
+        assert!(pulled_large > -0.3, "cap off: no vacuum: {pulled_large}");
+        // vented: back to the atmosphere
+        let mut p = Plant {
+            evap_kpa: -2.0,
+            ..Default::default()
+        };
+        for _ in 0..2000 {
+            p.step_evap(&Controls::default(), 0.002);
+        }
+        assert!(p.evap_kpa.abs() < 0.05);
     }
 
     #[test]

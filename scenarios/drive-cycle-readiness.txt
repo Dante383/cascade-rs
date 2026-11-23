@@ -1,9 +1,10 @@
 # An OBD drive cycle at 4x time (about 6 minutes wall, 24 simulated): clear
 # the codes first (kdiag clear --allow-clear), run this on a warm running
 # engine, then `kdiag readiness`. On the GK 2.0 2003 dump it completes the
-# misfire, fuel system, catalyst, components and O2 heater monitors; O2
-# sensor and EVAP stay incomplete, and the EVAP monitor stores P0455, at
-# times with P0451 (the EVAP system is not modelled) [emulator-derived].
+# misfire, fuel system, catalyst, components, EVAP and O2 heater monitors
+# and ends without codes; the O2 sensor monitor stays incomplete. The stop
+# at 152-190 s lets the ECU run its EVAP leak test (it needs the car
+# stationary) [emulator-derived].
 0    time 4
 0    coolant 90
 0    gear n
@@ -19,9 +20,10 @@
 110  gear 3
 115  throttle 16
 150  throttle 0
-160  brake 30
-166  gear n
-166  brake 0
+152  brake 50
+# stopped at idle: the ECU runs its EVAP leak test now (car stationary)
+160  gear n
+160  brake 0
 190  gear 1
 190  throttle 35
 193  gear 2

@@ -157,3 +157,20 @@ pub fn trace_report(cpu: &Cpu, fcpu: u64) {
         cpu.peek8(record),
     );
 }
+
+/// The ECU's EVAP commands: purge valve duty (0-1; the CC11 interrupt's
+/// software PWM on P2.11, open for FB9A of 12,500 ticks), whether the
+/// canister vent is shut (the CC21 software PWM on P8.5: FB9C 99 open, 24,899
+/// shut, set by the leak test from its phase 4), and the leak test's phase
+/// (C9A9: 1-3 baseline, 4-6 sealed with the purge shut (P0441), 7-8 purge
+/// pulls a vacuum (P0455, P0457), 9-10 decay (P0442, P0456), 11-12 vent
+/// open again (P0449), 13 done). The test runs at idle with the car stopped
+/// [emulator-derived, GK 2.0 2003 dump; checked with ECUSIM_TRACE_REPORTS].
+pub fn evap(cpu: &Cpu) -> Option<(f64, bool, u8)> {
+    if !layout_known(cpu) || cpu.peek16(BLOCK_TABLE) != 0xF8A4 {
+        return None;
+    }
+    let purge = (cpu.peek16(0xFB9A) as f64 / 12_500.0).clamp(0.0, 1.0);
+    let vent_shut = cpu.peek16(0xFB9C) > 12_500;
+    Some((purge, vent_shut, cpu.peek8(0xC9A9)))
+}

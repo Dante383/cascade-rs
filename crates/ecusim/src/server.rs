@@ -592,6 +592,10 @@ impl Server {
             }
         }
         e.cpu.wheels[0].slow = slow;
+        if let Some((purge, sealed, _)) = ecu_view::evap(&e.cpu) {
+            self.plant.evap_purge = purge;
+            self.plant.evap_sealed = sealed;
+        }
         // knock sensor: engine noise on ADC 15, sampled once per combustion
         let seed = e.cpu.adc_noise[15].map_or(0x2545_f491_4f6c_dd1d, |n| n.2);
         let burst = (seed >> 40) % 4 == 0; // about one tick in four knocks
@@ -776,6 +780,23 @@ impl Server {
             ("advance".into(), out(|o| format!("{:.1}", o.advance_deg))),
             ("inj_ms".into(), out(|o| format!("{:.2}", o.injection_ms))),
             ("torque".into(), format!("{:.0}", self.plant.dyno_nm)),
+            (
+                "evap".into(),
+                format!(
+                    "{}/{:.0}%/{}/{:.2}kPa",
+                    self.ecu
+                        .as_ref()
+                        .and_then(|e| ecu_view::evap(&e.cpu))
+                        .map_or(0, |v| v.2),
+                    self.plant.evap_purge * 100.0,
+                    if self.plant.evap_sealed {
+                        "sealed"
+                    } else {
+                        "vented"
+                    },
+                    self.plant.evap_kpa
+                ),
+            ),
             (
                 "idle_air".into(),
                 out(|o| format!("{:.1}/{:.0}", o.idle_air_pct, o.target_idle)),

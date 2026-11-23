@@ -276,13 +276,23 @@ not a measured torque curve [assumed]. Loading the engine at 0 km/h makes
 the ECU store P0501 (vehicle speed), as on a real engine dyno. The tables
 come from the dump: keep them out of the repository.
 
+**EVAP.** The simulated fuel tank and canister follow the ECU's purge
+valve and canister vent, so its own leak test runs: at idle with the car
+stopped it vents for a baseline, seals the system, checks the shut purge
+valve holds (P0441), pulls a vacuum (P0455, P0457), watches it decay
+(P0442, P0456) and vents again. `fault.evap_leak_large` (fuel cap off)
+stores P0455 and `fault.evap_leak_small` (a cracked hose) P0442. `evap` in
+the status line is the test phase, purge duty, vent state and tank
+pressure. Flow and leak rates are fitted to the dump's checks, not measured
+[assumed].
+
 **Readiness.** `kdiag readiness` reads the OBD monitors and the
 check-engine lamp. After clearing codes, `scenarios/drive-cycle-readiness.txt`
-completes five of the ECU's seven monitors (misfire, fuel system, catalyst,
-components, O2 heater). The coolant reading moves a few degrees with the
+completes six of the ECU's seven monitors (misfire, fuel system, catalyst,
+components, EVAP, O2 heater) and ends without codes; the O2 sensor monitor
+stays incomplete. The coolant reading moves a few degrees with the
 thermostat while the engine runs hot: with a perfectly steady reading the
-ECU's warm-up check stored P0116. Its EVAP monitor finds the EVAP system
-the simulation does not model (P0455, at times with P0451). While such a sensor code is present
+ECU's warm-up check stored P0116. While such a sensor code is present
 the ECU can suspend other monitors, misfire detection included, as it would
 on a car. Give the ECU a few seconds after power-up before cranking: it
 does not fuel while it initialises.

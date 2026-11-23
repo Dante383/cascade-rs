@@ -179,15 +179,16 @@ to P0304 for the right cylinder (its quarters of the cycle in firing order
 there within a minute; at idle it is not detected.
 
 **Knock.** The ECU reads its knock sensor through a knock processor (a
-HIP9011-style chip on the SSC bus, set up for each cylinder) whose integrator
+HIP9011-style chip on the SSC bus, set up for each cylinder [assumed part]) whose integrator
 output it samples on ADC channel 15 once per combustion, gated by a CAPCOM
 compare pin. The simulator feeds that channel engine noise that grows with
-rpm. `fault.knock_sensor_open` cuts it and the ECU stores P0325, but only above
-about 2,900 rpm, where the GK 2.0 2003 dump checks the circuit; at idle or at
-a cruise it is not detected. `fault.bad_fuel` makes some combustions knock under load: the ECU's
+rpm. `fault.knock_sensor_open` cuts it and the ECU stores P0325, but only with
+the engine above roughly 2,600 to 2,950 rpm, whatever the load: the GK 2.0
+2003 dump stores nothing at full load at 2,600 rpm, and stores it within
+seconds when revved past 3,000 rpm in neutral. `fault.bad_fuel` makes some combustions knock under load: the ECU's
 knock control then retards the ignition, for example from 22° to 13.5° BTDC
 at 2,500 rpm in a full-throttle pull. The car is a little slower, and no
-code is stored, as on a real car. `advance` in the status line is the ECU's
+code is stored [real-car behaviour assumed]. `advance` in the status line is the ECU's
 spark advance. The noise levels are guesses [assumed]; the window the ECU
 checks is from the dump.
 

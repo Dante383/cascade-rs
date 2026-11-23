@@ -66,6 +66,7 @@
       <span>Road speed</span><span id="speed">–</span>
       <span>Gear</span><span id="gear">–</span>
       <span>Mixture λ</span><span id="lambda">–</span>
+      <span>Spark advance</span><span id="advance">–</span>
       <span>Coolant (ECU)</span><span id="coolant">–</span>
       <span>Battery</span><span id="battery">–</span>
     </div>
@@ -111,12 +112,13 @@ const LABELS = {
   battery_low: "Battery sense line: 0 V", cam_missing: "Cam sensor: no signal",
   misfire_1: "Cylinder 1: misfire (coil, plug lead)", misfire_2: "Cylinder 2: misfire (coil, plug lead)",
   misfire_3: "Cylinder 3: misfire (coil, plug lead)", misfire_4: "Cylinder 4: misfire (coil, plug lead)",
+  knock_sensor_open: "Knock sensor: open circuit", bad_fuel: "Fuel tank: low-octane fuel (knocks)",
   oil_temp_short: "Oil temperature sensor: shorted", oil_temp_open: "Oil temperature sensor: open",
   abs_wheel_sensor_fl: "ABS: front-left wheel sensor", abs_pump_motor: "ABS: pump motor",
   srs_driver_airbag: "Airbag: driver", srs_passenger_airbag: "Airbag: passenger" };
 const FAULTS = ["map_short","map_open","coolant_short","coolant_open","throttle_short",
   "throttle_open","o2_front_open","o2_rear_open","evap_short","evap_open","battery_low",
-  "cam_missing","misfire_1","misfire_2","misfire_3","misfire_4","oil_temp_short",
+  "cam_missing","misfire_1","misfire_2","misfire_3","misfire_4","knock_sensor_open","bad_fuel","oil_temp_short",
   "oil_temp_open","abs_wheel_sensor_fl","abs_pump_motor","srs_driver_airbag",
   "srs_passenger_airbag"];
 
@@ -174,6 +176,7 @@ function show() {
   $("speed").textContent = up ? `${st.speed} km/h` : "–";
   $("gear").textContent = up ? (st.gear || "–").toUpperCase() : "–";
   $("lambda").textContent = up && st.model === "closed" ? st.lambda : "–";
+  $("advance").textContent = up && st.advance && st.advance !== "-" ? `${st.advance}° BTDC` : "–";
   $("coolant").textContent = up && st.ecu_coolant ? `${st.ecu_coolant} °C` : "–";
   $("battery").textContent = up ? `${st.battery} V` : "–";
   $("ign").classList.toggle("on", st.ignition === "on");

@@ -248,6 +248,9 @@ fn cmd_run(o: RunOpts) -> Result<(), String> {
     c.wheels = o.wheels.clone();
     c.log_compares = o.compares;
     c.compare_on_write = o.cmp_wr;
+    for (i, &(ch, level, spread)) in o.adc_noise.iter().enumerate() {
+        c.adc_noise[ch] = Some((level, spread, 0x9e37_79b9_7f4a_7c15 ^ i as u64));
+    }
     for (f, a) in &o.ram_in {
         let data = std::fs::read(f).map_err(|e| format!("{f}: {e}"))?;
         c.mem[*a as usize..*a as usize + data.len()].copy_from_slice(&data);
@@ -481,6 +484,14 @@ fn cmd_run(o: RunOpts) -> Result<(), String> {
             println!("{:9.3} ms  SSC P6={p6:04X} CON={con:04X} {w:04X}", ms(*at));
         }
     }
+    let conv: Vec<String> = c
+        .adc_conversions
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| **n > 0)
+        .map(|(ch, n)| format!("{ch}:{n}"))
+        .collect();
+    println!("           ADC conversions per channel: {}", conv.join(" "));
     for (i, w) in c.wheels.iter().enumerate() {
         println!(
             "           wheel {i}: {} edges, {} rpm at the end",

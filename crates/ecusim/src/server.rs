@@ -577,6 +577,16 @@ impl Server {
             }
         }
         e.cpu.wheels[0].slow = slow;
+        // knock sensor: engine noise on ADC 15, sampled once per combustion
+        let seed = e.cpu.adc_noise[15].map_or(0x2545_f491_4f6c_dd1d, |n| n.2);
+        let burst = (seed >> 40) % 4 == 0; // about one tick in four knocks
+        e.cpu.adc_noise[15] = match crate::plant::knock_noise(&eff, &self.plant, burst) {
+            Some((level, spread)) => Some((level, spread, seed)),
+            None => {
+                e.cpu.adc[15] = 0;
+                None
+            }
+        };
         let cam_lost = eff.faults.contains(&Fault::CamMissing);
         if cam_lost != e.cpu.wheels[0].cam.is_none() {
             e.cpu.wheels[0].cam = if cam_lost {
@@ -745,6 +755,13 @@ impl Server {
                 format!("{:.2}", self.plant.lambda.min(9.9)),
             ),
             ("rpm".into(), format!("{:.0}", self.plant.rpm)),
+            (
+                "advance".into(),
+                self.ecu
+                    .as_ref()
+                    .and_then(|e| ecu_view::outputs(&e.cpu))
+                    .map_or("-".into(), |o| format!("{:.1}", o.advance_deg)),
+            ),
             ("throttle".into(), format!("{:.0}", c.throttle)),
             ("coolant".into(), format!("{:.1}", c.coolant_c)),
             ("intake".into(), format!("{:.1}", c.intake_c)),

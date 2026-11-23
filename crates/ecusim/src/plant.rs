@@ -118,10 +118,15 @@ pub enum Fault {
     Misfire2,
     Misfire3,
     Misfire4,
+    /// The knock sensor's wire is broken: no engine noise reaches the ECU.
+    KnockSensorOpen,
+    /// Low-octane fuel: the engine knocks under load and the ECU's knock
+    /// control retards the ignition.
+    BadFuel,
 }
 
 impl Fault {
-    pub const ALL: [Fault; 26] = [
+    pub const ALL: [Fault; 28] = [
         Fault::MapShort,
         Fault::MapOpen,
         Fault::CoolantShort,
@@ -148,6 +153,8 @@ impl Fault {
         Fault::Misfire2,
         Fault::Misfire3,
         Fault::Misfire4,
+        Fault::KnockSensorOpen,
+        Fault::BadFuel,
     ];
 
     /// The cylinder that misfires (1-4), for misfire faults.
@@ -190,6 +197,8 @@ impl Fault {
             Fault::Misfire2 => "misfire_2",
             Fault::Misfire3 => "misfire_3",
             Fault::Misfire4 => "misfire_4",
+            Fault::KnockSensorOpen => "knock_sensor_open",
+            Fault::BadFuel => "bad_fuel",
         }
     }
 
@@ -226,6 +235,8 @@ impl Fault {
             Fault::Misfire2 => "Cylinder 2 misfires (coil or plug lead)",
             Fault::Misfire3 => "Cylinder 3 misfires (coil or plug lead)",
             Fault::Misfire4 => "Cylinder 4 misfires (coil or plug lead)",
+            Fault::KnockSensorOpen => "Knock sensor open circuit",
+            Fault::BadFuel => "Low-octane fuel: knocks under load",
         }
     }
 
@@ -259,6 +270,8 @@ impl Fault {
             Fault::Misfire2 => "P0302",
             Fault::Misfire3 => "P0303",
             Fault::Misfire4 => "P0304",
+            Fault::KnockSensorOpen => "P0325",
+            Fault::BadFuel => "– (retards timing)",
         }
     }
 
@@ -284,6 +297,8 @@ impl Fault {
             | Fault::Misfire2
             | Fault::Misfire3
             | Fault::Misfire4
+            | Fault::KnockSensorOpen
+            | Fault::BadFuel
             | Fault::CanGearboxSilent
             | Fault::CanEspSilent
             | Fault::CanBusDead
@@ -813,6 +828,30 @@ pub fn adc_ntc(c: f64) -> u16 {
     NTC[14].0
 }
 
+/// The knock processor's integrator output the ECU samples once per
+/// combustion on ADC channel 15: (level, spread) in counts. Engine noise
+/// grows with speed; the ECU checks it stays within its window and is not
+/// constant (a broken sensor wire sets P0325). With bad fuel under load some
+/// combustions knock (`burst`, drawn by the caller): a spike well above the
+/// background, which the ECU's knock control answers by retarding the
+/// ignition [levels assumed; the window, 5-231 after the ECU's scaling, is
+/// from the dump].
+pub fn knock_noise(c: &Controls, p: &Plant, burst: bool) -> Option<(u16, u16)> {
+    if p.rpm < 300.0 || c.faults.contains(&Fault::KnockSensorOpen) {
+        return None;
+    }
+    let level = 0x80 as f64 + p.rpm / 6500.0 * 0x100 as f64;
+    if burst && knocking(c, p) {
+        return Some(((level * 4.0).min(1000.0) as u16, 0x40));
+    }
+    Some((level as u16, (level / 2.0) as u16))
+}
+
+/// Bad fuel knocks at high load.
+pub fn knocking(c: &Controls, p: &Plant) -> bool {
+    c.faults.contains(&Fault::BadFuel) && p.map_kpa > 55.0 && p.rpm > 1200.0
+}
+
 /// Air per cycle at constant manifold pressure, relative to 800 rpm: the
 /// ECU's own fuel per cycle at 32.7 kPa across engine speed (GK 2.0 2003
 /// dump, warm, trims at zero), so that its steady-state mixture is
@@ -848,6 +887,25 @@ fn plant_rpm_volts(rpm: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn knock_noise_follows_the_engine_and_the_faults() {
+        let mut c = Controls::default();
+        let mut p = Plant::default();
+        assert_eq!(knock_noise(&c, &p, false), None, "engine stopped");
+        p.rpm = 2500.0;
+        p.map_kpa = 90.0;
+        let (quiet, spread) = knock_noise(&c, &p, true).unwrap();
+        assert!(spread > 0, "noise, not a constant");
+        c.faults.insert(Fault::BadFuel);
+        let (knock, _) = knock_noise(&c, &p, true).unwrap();
+        assert!(knock > 3 * quiet, "a knock burst");
+        assert_eq!(knock_noise(&c, &p, false).unwrap().0, quiet);
+        p.map_kpa = 40.0;
+        assert_eq!(knock_noise(&c, &p, true).unwrap().0, quiet, "light load");
+        c.faults.insert(Fault::KnockSensorOpen);
+        assert_eq!(knock_noise(&c, &p, true), None);
+    }
 
     #[test]
     fn curves_hit_the_measured_points() {

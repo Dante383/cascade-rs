@@ -135,6 +135,7 @@ fn handle(mut s: TcpStream, socket: &Path, models: &Path, status: &Status) -> io
             "text/html; charset=utf-8",
             PAGE.as_bytes(),
         ),
+        ("GET", "/favicon.ico") => respond(&mut s, "204 No Content", "text/plain", b""),
         ("GET", "/status") => {
             let st = status.lock().map(|m| m.clone()).unwrap_or_default();
             let j: Vec<String> = st

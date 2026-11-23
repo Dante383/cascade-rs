@@ -216,6 +216,32 @@ as powered from the battery (its own non-volatile store is not emulated).
 The panel shows what the ECU holds, read from its memory: stored codes and
 its own readings.
 
+**In 3D.** `ecusim web --models DIR` serves a three.js page
+(http://127.0.0.1:8088/) that shows the running car with 3D scans of GK
+parts from the OpenGK collection (s3.srdmotors.com/brownie, GPL-3.0):
+the engine and gearbox, the exhaust manifold, the body around the front
+wheel arch, headlight, mirror, hood, rear wing. It drives the car (ignition,
+start, gears, throttle, brake), shows the ECU's codes and the check-engine
+lamp, shakes the model with the engine (harder on a misfire), and has
+clickable fault markers: on the engine scan, one per cylinder (misfire),
+on the manifold the front O2 sensor. "Place hotspots" puts more markers on
+any model; the layout is saved as `scene.json` beside the models
+(`crates/ecusim/web/scene.example.json` is the one made here; the cylinder
+markers sit on the four intake ports and are approximate). The scans stay
+outside the repository: convert them with `tools/obj2glb.py IN.obj OUT.glb`
+(`--grid 5` decimates the 13-million-triangle engine scan to 0.7 million).
+
+**Readiness.** `kdiag readiness` reads the OBD monitors and the
+check-engine lamp. After clearing codes, `scenarios/drive-cycle-readiness.txt`
+completes some of the ECU's monitors (misfire, catalyst, O2 heater; which
+ones varies from run to run). The ECU's plausibility checks also find what
+the simulation does not model: the knock sensor (P0325; its chip is not
+emulated) and, depending on the run, throttle against manifold pressure
+(P0121) or coolant behaviour (P0116). While such a sensor code is present
+the ECU can suspend other monitors, misfire detection included, as it would
+on a car. Give the ECU a few seconds after power-up before cranking: it
+does not fuel while it initialises.
+
 **Scenarios and time.** `ecusim set time 4` runs the simulator four times
 faster while no tester is connected. `ecusim set snapshot NAME` /
 `restore NAME` save and restore the whole state (in memory). `ecusim play

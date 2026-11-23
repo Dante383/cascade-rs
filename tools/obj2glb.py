@@ -15,7 +15,8 @@ from array import array
 
 
 def load_obj(path):
-    v, vt, faces = array("f"), array("f"), []
+    """Vertices and texture coordinates; faces are streamed by faces()."""
+    v, vt = array("f"), array("f")
     mtllib = None
     with open(path) as f:
         for line in f:
@@ -25,18 +26,25 @@ def load_obj(path):
             elif line.startswith("vt "):
                 p = line.split()
                 vt.extend((float(p[1]), float(p[2])))
-            elif line.startswith("f "):
-                idx = []
-                for tok in line.split()[1:]:
-                    parts = tok.split("/")
-                    vi = int(parts[0])
-                    ti = int(parts[1]) if len(parts) > 1 and parts[1] else 0
-                    idx.append((vi, ti))
-                for i in range(1, len(idx) - 1):  # fan triangulation
-                    faces.append((idx[0], idx[i], idx[i + 1]))
             elif line.startswith("mtllib "):
                 mtllib = line.split(None, 1)[1].strip()
-    return v, vt, faces, mtllib
+    return v, vt, mtllib
+
+
+def faces(path):
+    """Triangles as ((v, vt), (v, vt), (v, vt)), 1-based or negative."""
+    with open(path) as f:
+        for line in f:
+            if not line.startswith("f "):
+                continue
+            idx = []
+            for tok in line.split()[1:]:
+                parts = tok.split("/")
+                vi = int(parts[0])
+                ti = int(parts[1]) if len(parts) > 1 and parts[1] else 0
+                idx.append((vi, ti))
+            for i in range(1, len(idx) - 1):  # fan triangulation
+                yield (idx[0], idx[i], idx[i + 1])
 
 
 def texture_of(obj_path, mtllib):
@@ -55,7 +63,7 @@ def texture_of(obj_path, mtllib):
 def main():
     src, dst = sys.argv[1], sys.argv[2]
     grid = float(sys.argv[sys.argv.index("--grid") + 1]) if "--grid" in sys.argv else 0.0
-    v, vt, faces, mtllib = load_obj(src)
+    v, vt, mtllib = load_obj(src)
     tex = None if "--no-texture" in sys.argv else texture_of(src, mtllib)
     has_uv = tex is not None and len(vt) > 0
     n = len(v) // 3
@@ -71,12 +79,18 @@ def main():
         x, y, z = v[3 * vi], v[3 * vi + 1], v[3 * vi + 2]
         return (int(x // grid), int(y // grid), int(z // grid))
 
-    for tri in faces:
+    nt = len(vt) // 2
+    for tri in faces(src):
         out = []
         for vi, ti in tri:
             vi = vi - 1 if vi > 0 else n + vi
-            ti = (ti - 1 if ti > 0 else len(vt) // 2 + ti) if has_uv else 0
-            k = (cluster(vi) if grid else vi, ti if has_uv else 0)
+            ti = (ti - 1 if ti > 0 else nt + ti) if has_uv else 0
+            if grid:
+                # merge by position; keep texture seams apart (coarse UV)
+                uvk = (int(vt[2 * ti] * 512), int(vt[2 * ti + 1] * 512)) if has_uv else 0
+                k = (cluster(vi), uvk)
+            else:
+                k = (vi, ti if has_uv else 0)
             j = key_of.get(k)
             if j is None:
                 j = len(key_of)

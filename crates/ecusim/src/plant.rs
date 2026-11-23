@@ -416,6 +416,7 @@ pub struct Plant {
     pub map_kpa: f64,
     pub lambda: f64,
     o2_mv: f64,
+    o2_rear_mv: f64,
     cut_until: f64,
     /// Car speed, m/s (closed-loop engine with gearbox).
     pub v: f64,
@@ -457,6 +458,7 @@ impl Default for Plant {
             map_kpa: 101.0,
             lambda: 1.0,
             o2_mv: 450.0,
+            o2_rear_mv: 450.0,
             cut_until: 0.0,
             v: 0.0,
             clutch_locked: false,
@@ -576,7 +578,13 @@ impl Plant {
             Engine::Off
         };
         // front O2: rich above 1 V-ish, lean below, a little lag
-        let o2 = if !burning {
+        // front O2: rich ~800 mV, lean ~100 mV; turned without fuel (overrun
+        // fuel cut) it sees plain air and reads ~40 mV; stopped and cooling
+        // it drifts to the ECU's bias of ~450 mV
+        let pumping = !burning && self.rpm > 300.0;
+        let o2 = if pumping {
+            40.0
+        } else if !burning {
             450.0
         } else if self.lambda < 1.0 {
             800.0
@@ -584,6 +592,17 @@ impl Plant {
             100.0
         };
         self.o2_mv += (o2 - self.o2_mv) * (dt / 0.06).min(1.0);
+        // rear O2 behind a working catalyst: the converter's oxygen storage
+        // evens out the switching (steady ~650 mV), but a fuel cut empties
+        // it within a few seconds and the rear sensor goes lean too
+        let rear = if pumping {
+            40.0
+        } else if burning {
+            if self.lambda < 1.0 { 700.0 } else { 600.0 }
+        } else {
+            450.0
+        };
+        self.o2_rear_mv += (rear - self.o2_rear_mv) * (dt / 1.5).min(1.0);
     }
 
     /// Engine and car through the gearbox for `dt` s; `engine_nm` is the
@@ -683,7 +702,13 @@ impl Plant {
         } else {
             450.0
         };
-        let o2_rear_mv = if running && warm { 650.0 } else { 450.0 };
+        let o2_rear_mv = if self.closed_loop {
+            self.o2_rear_mv
+        } else if running && warm {
+            650.0
+        } else {
+            450.0
+        };
         let throttle_deg = c.throttle / 100.0 * 82.0;
         // SIMK43: a MAF sensor instead of MAP (about 1 V standing, rising
         // with load [assumed curve]), oil temperature like the coolant

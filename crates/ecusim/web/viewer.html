@@ -18,6 +18,8 @@
   #hud { position: absolute; left: 12px; top: 10px; pointer-events: none; color: var(--dim); }
   #mil { position: absolute; right: 12px; top: 10px; padding: 4px 8px; border-radius: 4px;
          background: #b45309; color: #fff; display: none; }
+  #tip { position: absolute; padding: 3px 7px; border-radius: 4px; background: #000c;
+         color: #fff; pointer-events: none; display: none; white-space: nowrap; }
   #loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
              color: var(--dim); pointer-events: none; }
   aside { width: 300px; flex: none; height: 100vh; overflow-y: auto; background: var(--panel);
@@ -54,6 +56,7 @@
     <div id="hud"></div>
     <div id="mil">CHECK ENGINE</div>
     <div id="loading">Loading…</div>
+    <div id="tip"></div>
   </div>
   <aside>
     <h2>Car</h2>
@@ -99,6 +102,18 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 
+const LABELS = {
+  map_short: "MAP sensor: short to ground", map_open: "MAP sensor: open circuit",
+  coolant_short: "Coolant sensor: shorted", coolant_open: "Coolant sensor: open circuit",
+  throttle_short: "Throttle sensor: shorted", throttle_open: "Throttle sensor: open circuit",
+  o2_front_open: "Front O2 sensor: open circuit", o2_rear_open: "Rear O2 sensor: open circuit",
+  evap_short: "EVAP pressure sensor: shorted", evap_open: "EVAP pressure sensor: open",
+  battery_low: "Battery sense line: 0 V", cam_missing: "Cam sensor: no signal",
+  misfire_1: "Cylinder 1: misfire (coil, plug lead)", misfire_2: "Cylinder 2: misfire (coil, plug lead)",
+  misfire_3: "Cylinder 3: misfire (coil, plug lead)", misfire_4: "Cylinder 4: misfire (coil, plug lead)",
+  oil_temp_short: "Oil temperature sensor: shorted", oil_temp_open: "Oil temperature sensor: open",
+  abs_wheel_sensor_fl: "ABS: front-left wheel sensor", abs_pump_motor: "ABS: pump motor",
+  srs_driver_airbag: "Airbag: driver", srs_passenger_airbag: "Airbag: passenger" };
 const FAULTS = ["map_short","map_open","coolant_short","coolant_open","throttle_short",
   "throttle_open","o2_front_open","o2_rear_open","evap_short","evap_open","battery_low",
   "cam_missing","misfire_1","misfire_2","misfire_3","misfire_4","oil_temp_short",
@@ -132,6 +147,7 @@ resize();
 
 // --- simulator ---------------------------------------------------------
 let st = {};
+let hovered = null; // the hotspot under the mouse
 async function poll() {
   try {
     const r = await fetch("/status");
@@ -176,6 +192,7 @@ function show() {
   $("mil").style.display = codes.some(c => (parseInt(c.split(":")[1], 16) & 0x80) !== 0) ? "block" : "none";
   $("hud").textContent = up ? `${st.family?.toUpperCase() ?? ""} · ${st.model === "closed" ? "engine on the ECU's fuel and spark" : "open-loop engine"} · time ×${st.time}` : "";
   for (const h of hotspots) h.mesh.material.color.set(faultsOn().has(h.fault) ? 0xdc2626 : 0x2563eb);
+  tipText();
 }
 
 $("ign").onclick = () => set("ignition", st.ignition === "on" ? "off" : "on");
@@ -278,7 +295,7 @@ for (const m of models) {
 $("model").onchange = () => loadModel($("model").value);
 for (const f of FAULTS) {
   const o = document.createElement("option");
-  o.value = f; o.textContent = f.replaceAll("_", " ");
+  o.value = f; o.textContent = LABELS[f] || f.replaceAll("_", " ");
   $("placefault").appendChild(o);
 }
 $("place").onchange = () => { $("placer").style.display = $("place").checked ? "block" : "none"; };
@@ -300,8 +317,34 @@ if (models.length) {
   $("loading").textContent = "No .glb models in the models folder (see tools/obj2glb.py).";
 }
 
+// for scripted views: window.view3d.look([x,y,z]) from the target
+window.view3d = { camera, controls, look(dir) {
+  const d = new THREE.Vector3(...dir).normalize().multiplyScalar(radius * 2.4);
+  camera.position.copy(controls.target).add(d); controls.update();
+} };
+
 // --- picking -----------------------------------------------------------
 const ray = new THREE.Raycaster();
+function tipText() {
+  if (!hovered) return;
+  const on = faultsOn().has(hovered.fault);
+  $("tip").textContent = `${LABELS[hovered.fault] || hovered.fault} (${on ? "broken" : "OK"}): click to ${on ? "repair" : "break"}`;
+}
+renderer.domElement.addEventListener("pointermove", e => {
+  const r = renderer.domElement.getBoundingClientRect();
+  ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1,
+                                      -(e.clientY - r.top) / r.height * 2 + 1), camera);
+  const hit = ray.intersectObjects(hotspots.map(h => h.mesh))[0];
+  const tip = $("tip");
+  if (!hit) { hovered = null; tip.style.display = "none"; renderer.domElement.style.cursor = ""; return; }
+  const h = hotspots.find(h => h.mesh === hit.object);
+  hovered = h;
+  tipText();
+  tip.style.left = (e.clientX - r.left + 14) + "px";
+  tip.style.top = (e.clientY - r.top + 10) + "px";
+  tip.style.display = "block";
+  renderer.domElement.style.cursor = "pointer";
+});
 let down = null;
 renderer.domElement.addEventListener("pointerdown", e => { down = [e.clientX, e.clientY]; });
 renderer.domElement.addEventListener("pointerup", e => {

@@ -249,8 +249,11 @@ parts from the OpenGK collection (s3.srdmotors.com/brownie, GPL-3.0):
 the engine and gearbox, the exhaust manifold, the body around the front
 wheel arch, headlight, mirror, hood, rear wing. It drives the car (ignition,
 start, gears, throttle, brake), shows the ECU's codes and the check-engine
-lamp, shakes the model with the engine (harder on a misfire), and has
-clickable fault markers: on the engine scan, one per cylinder (misfire),
+lamp, shakes the model with the engine (harder on a misfire), plays an
+engine sound made from the simulator's state ("Engine sound": one exhaust
+pulse per combustion in firing order 1-3-4-2, a missing beat for a
+misfiring cylinder, a metallic ping on knocking combustions, the starter's
+whine), and has clickable fault markers: on the engine scan, one per cylinder (misfire),
 on the manifold the front O2 sensor. "Place hotspots" puts more markers on
 any model; the layout is saved as `scene.json` beside the models
 (`crates/ecusim/web/scene.example.json` is the one made here; the cylinder

@@ -81,6 +81,7 @@
     <input id="thr" type="range" min="0" max="100" value="0">
     <label>Brake <span id="brkv"></span></label>
     <input id="brk" type="range" min="0" max="100" value="0">
+    <label style="margin-top:8px"><input type="checkbox" id="sound"> Engine sound</label>
     <h2>Fault codes</h2>
     <div class="codes" id="codes"><span class="muted">–</span></div>
     <h2>Model</h2>
@@ -368,6 +369,98 @@ renderer.domElement.addEventListener("pointerup", e => {
     buildHotspots();
   }
 });
+
+// --- engine sound: synthesized from the simulator's state ---------------
+// One exhaust pulse per combustion (two per revolution), in firing order
+// 1-3-4-2: a misfiring cylinder leaves its beat out, a knocking combustion
+// (bad fuel under load) adds a short metallic ping, the starter whines.
+const ENGINE_WORKLET = `
+class Engine extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.p = { rpm: 0, load: 0, running: false, cranking: false, dead: [0, 0, 0, 0], knock: 0 };
+    this.rpm = 0; this.load = 0; this.phase = 0; this.beat = 0;
+    this.env = 0; this.ping = 0; this.pingPh = 0; this.res = [0, 0]; this.lp = 0;
+    this.whine = 0; this.seed = 22222; this.dc = [0, 0];
+    this.port.onmessage = e => Object.assign(this.p, e.data);
+  }
+  rand() { this.seed = (this.seed * 16807) % 2147483647; return this.seed / 2147483647 * 2 - 1; }
+  process(_, outputs) {
+    const out = outputs[0][0], sr = sampleRate, p = this.p;
+    const order = [0, 2, 3, 1]; // firing order 1-3-4-2
+    for (let i = 0; i < out.length; i++) {
+      // follow the polled values smoothly
+      const target = p.running || p.cranking ? p.rpm : 0;
+      this.rpm += (target - this.rpm) * 0.0004;
+      this.load += (p.load - this.load) * 0.0004;
+      const fire = this.rpm / 60 * 2; // combustions per second
+      this.phase += fire / sr;
+      if (this.phase >= 1) {
+        this.phase -= 1;
+        const cyl = order[this.beat++ % 4];
+        if (p.running && !p.dead[cyl]) {
+          this.env = 0.6 + 0.6 * this.load + 0.08 * this.rand();
+          if (p.knock && Math.random() < p.knock) { this.ping = 0.35; this.pingPh = 0; }
+        } else if (p.cranking) {
+          this.env = 0.15; // compression puffs
+        }
+      }
+      // exhaust: decaying noisy pulse through a resonance near 120 Hz
+      const x = this.env * (0.6 * this.rand() + 0.4);
+      this.env *= Math.exp(-1 / (sr * 0.006));
+      const f0 = 90 + this.rpm * 0.03, r = 0.97;
+      const w = 2 * Math.PI * f0 / sr;
+      const y = x * (1 - r) * 4 * Math.sin(w) + 2 * r * Math.cos(w) * this.res[0] - r * r * this.res[1];
+      this.res[1] = this.res[0]; this.res[0] = y;
+      // intake hiss with the throttle open
+      const hiss = this.rand() * 0.02 * this.load * Math.min(1, this.rpm / 3000);
+      // knock: a short ping around 6.5 kHz
+      this.pingPh += 2 * Math.PI * 6500 / sr;
+      const ping = this.ping * Math.sin(this.pingPh);
+      this.ping *= Math.exp(-1 / (sr * 0.004));
+      // starter motor whine
+      this.whine += 2 * Math.PI * (p.cranking ? 1400 : 0) / sr;
+      const starter = p.cranking ? 0.03 * Math.sin(this.whine) * (0.7 + 0.3 * Math.sin(this.whine / 40)) : 0;
+      this.lp += (y + hiss - this.lp) * 0.35;
+      // DC blocker, then a soft limit
+      const hp = this.lp - this.dc[0] + 0.995 * this.dc[1];
+      this.dc[0] = this.lp; this.dc[1] = hp;
+      out[i] = Math.tanh(hp * 1.6) * 0.5 + ping + starter;
+    }
+    return true;
+  }
+}
+registerProcessor("engine", Engine);`;
+let audio = null, engineNode = null;
+async function soundOn() {
+  audio = new AudioContext();
+  const url = URL.createObjectURL(new Blob([ENGINE_WORKLET], { type: "text/javascript" }));
+  await audio.audioWorklet.addModule(url);
+  engineNode = new AudioWorkletNode(audio, "engine");
+  const gain = audio.createGain(); gain.gain.value = 0.6;
+  engineNode.connect(gain).connect(audio.destination);
+}
+$("sound").onchange = async e => {
+  if (e.target.checked) { if (!audio) await soundOn(); else await audio.resume(); }
+  else if (audio) await audio.suspend();
+};
+function feedSound() {
+  if (!engineNode) return;
+  const f = faultsOn(), map = Number(st.map || 30);
+  const dead = [1, 2, 3, 4].map(c => f.has("misfire_" + c) ? 1 : 0);
+  const knocking = f.has("bad_fuel") && map > 55 && Number(st.rpm || 0) > 1200;
+  engineNode.port.postMessage({
+    rpm: Number(st.rpm || 0),
+    load: Math.max(0, Math.min(1, (map - 25) / 75)),
+    running: st.engine === "running",
+    cranking: st.engine === "cranking",
+    dead,
+    knock: knocking ? 0.25 : 0,
+  });
+}
+setInterval(feedSound, 100);
+// for scripted checks, like window.view3d
+window.engineSound = { get context() { return audio; }, get node() { return engineNode; } };
 
 // --- animation: the running engine shakes the car a little --------------
 const clock = new THREE.Clock();

@@ -5,6 +5,8 @@
 #![forbid(unsafe_code)]
 
 pub mod can;
+#[cfg(feature = "serial")]
+pub mod chipsoft;
 pub mod defs;
 #[cfg(all(feature = "serial", unix))]
 pub mod ecusim_line;

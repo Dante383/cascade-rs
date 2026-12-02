@@ -17,6 +17,7 @@ clap.workspace = true
 cascade-iface.workspace = true
 ecuc167 = { path = "../ecuc167" }
 cascade-j2534 = { path = "../cascade-j2534" }
+chipsoft-j2534 = { version = "0.1", optional = true }
 cascade-can = { path = "../cascade-can" }
 serialport = { version = "4.10.1", default-features = false, optional = true }
 
@@ -28,7 +29,7 @@ workspace = true
 
 [features]
 default = ["serial"]
-serial = ["dep:serialport"]
+serial = ["dep:serialport", "dep:chipsoft-j2534"]
 
 [dev-dependencies]
 cascade-core.workspace = true

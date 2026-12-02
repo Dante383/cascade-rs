@@ -106,6 +106,10 @@ pub struct Opts {
     /// adapter does the fast init, framing and timing
     #[arg(long, value_name = "DLL|auto", help_heading = "Source")]
     pub j2534: Option<String>,
+    /// A CHIPSOFT J2534 Pro on its USB serial port, without the vendor DLL
+    /// (any OS; `auto` = the first one attached): J2534 like --j2534
+    #[arg(long, value_name = "PORT|auto", help_heading = "Source")]
+    pub chipsoft: Option<String>,
     /// Run the J2534 message-level path (any OS) against --sim, --sim-ecu or
     /// --ecusim
     #[arg(long, help_heading = "Source")]
@@ -190,8 +194,11 @@ fn parse_secs(v: &str) -> Result<Duration, String> {
 /// is the K-line ECU behind it) differs from the other commands.
 pub fn check(mut o: Opts, can_ecu: bool) -> Result<Opts, String> {
     o.sim |= o.sim_ecu.is_some();
-    let sources =
-        o.sim as u8 + o.port.is_some() as u8 + o.j2534.is_some() as u8 + o.ecusim.is_some() as u8;
+    let sources = o.sim as u8
+        + o.port.is_some() as u8
+        + o.j2534.is_some() as u8
+        + o.chipsoft.is_some() as u8
+        + o.ecusim.is_some() as u8;
     if can_ecu {
         return match &o.can {
             None => Err("can-ecu needs --can IFACE (the bus to answer on)".into()),
@@ -203,7 +210,7 @@ pub fn check(mut o: Opts, can_ecu: bool) -> Result<Opts, String> {
     }
     if o.can.is_some() {
         if sources != 0 || o.j2534_mock {
-            return Err("--can replaces --sim, --port, --ecusim and --j2534".into());
+            return Err("--can replaces --sim, --port, --ecusim, --j2534 and --chipsoft".into());
         }
         if o.system != System::Engine {
             return Err(
@@ -214,11 +221,11 @@ pub fn check(mut o: Opts, can_ecu: bool) -> Result<Opts, String> {
     }
     if sources != 1 {
         return Err(
-            "give exactly one of --sim, --port DEV, --ecusim SOCKET|auto, --j2534 DLL|auto or --can IFACE|sim"
+            "give exactly one of --sim, --port DEV, --ecusim SOCKET|auto, --j2534 DLL|auto, --chipsoft PORT|auto or --can IFACE|sim"
                 .into(),
         );
     }
-    if o.system == System::Tcs && (o.j2534.is_some() || o.j2534_mock) {
+    if o.system == System::Tcs && (o.j2534.is_some() || o.chipsoft.is_some() || o.j2534_mock) {
         return Err("traction control (ISO 9141-2, 5-baud init) is not done over J2534 yet".into());
     }
     if o.j2534_mock && !o.sim && o.ecusim.is_none() {

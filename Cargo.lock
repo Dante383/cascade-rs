@@ -820,7 +820,6 @@ dependencies = [
  "cascade-iface",
  "cascade-j2534",
  "cascade-runner",
- "chipsoft-j2534",
  "clap",
  "ecuc167",
  "ecusim",
@@ -849,6 +848,7 @@ version = "0.1.0"
 name = "cascade-j2534"
 version = "0.1.0"
 dependencies = [
+ "chipsoft-j2534",
  "libloading 0.9.1",
 ]
 

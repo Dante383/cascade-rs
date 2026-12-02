@@ -342,7 +342,8 @@ fn open_j2534(_dll: &str) -> Result<Box<dyn Link>, String> {
 #[cfg(feature = "serial")]
 fn open_chipsoft(port: &str) -> Result<Box<dyn Link>, String> {
     use cascade_j2534::PassThru;
-    let mut pt = cascade_diag::chipsoft::ChipsoftPassThru::open(port).map_err(|e| e.to_string())?;
+    let mut pt =
+        cascade_j2534::chipsoft::ChipsoftPassThru::open(port).map_err(|e| e.to_string())?;
     eprintln!("adapter: {} ({:?})", pt.dev.info(), pt.dev.model());
     match pt.battery_mv() {
         Ok(mv) => eprintln!("adapter reads {:.1} V on pin 16", mv as f64 / 1000.0),

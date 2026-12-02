@@ -1,10 +1,10 @@
-//! A CHIPSOFT J2534 adapter without its vendor DLL (the `chipsoft-j2534`
-//! crate, which speaks the adapter's USB protocol over its serial port) as
-//! a [`PassThru`], so [`crate::j2534::J2534Link`] runs on it on any OS.
+//! A CHIPSOFT J2534 adapter without its vendor DLL, as a [`PassThru`]: the
+//! `chipsoft-j2534` crate speaks the adapter's USB protocol over its serial
+//! port, so this works on any OS (feature `chipsoft`).
 
 use std::time::{Duration, Instant};
 
-use cascade_j2534::{Error, PassThru};
+use crate::{Error, PassThru};
 use chipsoft_j2534 as cs;
 
 pub struct ChipsoftPassThru<P: cs::Port> {

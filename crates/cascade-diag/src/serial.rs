@@ -156,7 +156,9 @@ fn latency_hint(port: Option<&str>) -> String {
         Some(dev) if cfg!(target_os = "linux") && dev.starts_with("ttyUSB") => {
             let f = format!("/sys/bus/usb-serial/devices/{dev}/latency_timer");
             if std::path::Path::new(&f).exists() {
-                format!(" Lower the FTDI latency timer to 1 ms (until unplugged): echo 1 | sudo tee {f}")
+                format!(
+                    " Lower the FTDI latency timer to 1 ms (until unplugged): echo 1 | sudo tee {f}"
+                )
             } else {
                 String::new()
             }
@@ -324,11 +326,7 @@ pub fn selftest(line: &mut SerialLine) -> Vec<Check> {
 
     // 1. baud rates
     match line.port.set_baud_rate(10_400) {
-        Ok(()) => out.push(check(
-            Status::Pass,
-            "10,400 baud",
-            "accepted by the driver",
-        )),
+        Ok(()) => out.push(check(Status::Pass, "10,400 baud", "accepted by the driver")),
         Err(e) => out.push(check(
             Status::Fail,
             "10,400 baud",
@@ -528,7 +526,10 @@ mod tests {
         ] {
             assert!(!is_adapter_port(p), "{p}");
         }
-        assert_eq!(port_label("/dev/cu.usbserial-A9VJ0ITB"), "usbserial-A9VJ0ITB");
+        assert_eq!(
+            port_label("/dev/cu.usbserial-A9VJ0ITB"),
+            "usbserial-A9VJ0ITB"
+        );
         assert_eq!(port_label("/dev/ttyUSB0"), "ttyUSB0");
     }
 
